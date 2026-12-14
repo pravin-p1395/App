@@ -41,12 +41,15 @@ class RecorderService : Service() {
         fun elapsed() = doneMs + if (state == State.RECORDING) SystemClock.elapsedRealtime() - since else 0L
     }
 
-        private val shutdown = object : BroadcastReceiver() {
-        ...
+    private val shutdown = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (state != State.IDLE) finish("Saved before shutdown")
+        }
     }
 
     override fun onCreate() {
-        ...
+        super.onCreate()
+        registerReceiver(shutdown, IntentFilter(Intent.ACTION_SHUTDOWN))
     }
 
     private var recorder: MediaRecorder? = null
