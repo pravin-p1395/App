@@ -41,7 +41,6 @@ class RecorderService : Service() {
         fun elapsed() = doneMs + if (state == State.RECORDING) SystemClock.elapsedRealtime() - since else 0L
     }
 
-    private var recorder: MediaRecorder? = null
         private val shutdown = object : BroadcastReceiver() {
         ...
     }
