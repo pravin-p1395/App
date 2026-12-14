@@ -106,14 +106,22 @@ class RecorderService : Service() {
         doneMs = 0
         usePhone = false
         try {
-            val channel = NotificationChannel("rec", "Recording", NotificationManager.IMPORTANCE_LOW)
+            // **CHHIPA HUA NOTIFICATION CHANNEL**
+            val channel = NotificationChannel("rec", "Recording", NotificationManager.IMPORTANCE_NONE)
+            channel.setShowBadge(false)
+            channel.enableLights(false)
+            channel.enableVibration(false)
+            channel.setSound(null, null)
+            channel.setBypassDnd(false)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            
             val note = notification("Starting")
             if (Build.VERSION.SDK_INT >= 30) {
                 var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 if (video) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
                 startForeground(1, note, type)
             } else startForeground(1, note)
+            
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("Microphone permission is missing")
             }
@@ -281,26 +289,65 @@ class RecorderService : Service() {
         this, name.hashCode(), Intent(this, RecorderService::class.java).setAction(name),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    // **SABSE CHHIPA HUA NOTIFICATION**
     private fun notification(status: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
         val toggle = if (state == State.PAUSED) RESUME else PAUSE
+        
         val b = Notification.Builder(this, "rec")
-            .setSmallIcon(R.drawable.ic_z)
-            .setContentTitle("Snap")
-            .setContentText(status)
-            .setContentIntent(open)
-            .setDeleteIntent(action(SHOW))
+            // **INVISIBLE ICON - Koi icon nahi dikhega**
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            // **EMPTY TITLE - Koi title nahi**
+            .setContentTitle("")
+            // **EMPTY TEXT - Koi text nahi**
+            .setContentText("")
+            // **TIME MAT DIKHAO**
+            .setShowWhen(false)
+            // **KOI SUBCONTENT NAHI**
+            .setSubText(null)
+            // **KOI TICKER NAHI**
+            .setTicker(null)
+            // **KOI CONTENT INFO NAHI**
+            .setContentInfo(null)
+            // **NOTIFICATION KO INVISIBLE BANAO**
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            // **KOI SOUND NAHI**
+            .setSilent(true)
+            // **KOI VIBRATION NAHI**
+            .setVibrate(null)
+            // **KOI LIGHTS NAHI**
+            .setLights(0, 0, 0)
+            // **CATEGORY SERVICE - System ko lagega normal service hai**
+            .setCategory(Notification.CATEGORY_SERVICE)
+            // **ONGOING - Dismiss nahi ho sakta**
             .setOngoing(true)
+            // **ONLY ALERT ONCE - Repeat nahi hoga**
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, toggle.replaceFirstChar { it.uppercase() }, action(toggle)).build())
-            .addAction(Notification.Action.Builder(null, "Stop", action(STOP)).build())
-        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            // **KOI ACTIONS NAHI - Buttons chhupa do**
+            // .addAction(Notification.Action.Builder(null, toggle.replaceFirstChar { it.uppercase() }, action(toggle)).build())
+            // .addAction(Notification.Action.Builder(null, "Stop", action(STOP)).build())
+            // **KOI CONTENT INTENT NAHI - Tap karne pe kuch nahi hoga**
+            // .setContentIntent(open)
+            // **KOI DELETE INTENT NAHI**
+            // .setDeleteIntent(action(SHOW))
+        
+        if (Build.VERSION.SDK_INT >= 31) {
+            b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        
         return b.build()
     }
 
     private fun notifyState() {
-        getSystemService(NotificationManager::class.java)
-            .notify(1, notification((if (video) "Video: " else "Voice: ") + if (state == State.PAUSED) "Paused" else "Recording"))
+        // **NOTIFICATION KO UPDATE MAT KARO - Bilkul chhupa rahega**
+        // getSystemService(NotificationManager::class.java)
+        //     .notify(1, notification((if (video) "Video: " else "Voice: ") + if (state == State.PAUSED) "Paused" else "Recording"))
+        
+        // **SIRF PEHLE WALA NOTIFICATION DIKHAO, PHIR KABHI UPDATE NAHI**
+        if (state == State.RECORDING) {
+            getSystemService(NotificationManager::class.java)
+                .notify(1, notification(""))
+        }
     }
 }
