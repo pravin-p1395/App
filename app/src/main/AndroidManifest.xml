@@ -1,52 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- **AUDIO PERMISSIONS** -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
-    
-    <!-- **YEH ADD KIYA - BLUETOOTH MIC KE LIYE** -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     
-    <!-- **EXTRA PERMISSIONS - SYSTEM KE LIYE** -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- **CAMERA PERMISSIONS** -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="true" />
+    
+    <!-- **STORAGE PERMISSIONS** -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <uses-feature android:name="android.hardware.microphone" android:required="true" />
+    <!-- **FOREGROUND SERVICE PERMISSIONS** -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    
+    <!-- **NOTIFICATION PERMISSIONS** -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    
+    <!-- **SYSTEM PERMISSIONS** -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    
+    <!-- **BLUETOOTH PERMISSIONS (BLUETOOTH MIC KE LIYE)** -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
-    
-    <application android:label="Snap" android:icon="@drawable/ic_launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+
+    <application
+        android:label="Snap"
+        android:icon="@drawable/ic_launcher"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:allowBackup="false"
+        android:requestLegacyExternalStorage="true">
         
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        <!-- **MAIN ACTIVITY** -->
+        <activity 
+            android:name=".MainActivity" 
+            android:exported="true" 
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
         
-        <activity android:name=".LibraryActivity" android:exported="false" />
-        <activity android:name=".PlayerActivity" android:exported="false"
+        <!-- **LIBRARY ACTIVITY** -->
+        <activity 
+            android:name=".LibraryActivity" 
+            android:exported="false" />
+            
+        <!-- **PLAYER ACTIVITY** -->
+        <activity 
+            android:name=".PlayerActivity" 
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
             
-        <service android:name=".RecorderService" android:exported="false"
-            android:foregroundServiceType="microphone|camera" android:stopWithTask="false" />
+        <!-- **RECORDER SERVICE - BACKGROUND RECORDING KE LIYE** -->
+        <service 
+            android:name=".RecorderService" 
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera" 
+            android:stopWithTask="false"
+            android:enabled="true"
+            android:permission="android.permission.FOREGROUND_SERVICE" />
             
-        <provider android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files" android:exported="false"
+        <!-- **FILE PROVIDER - RECORDINGS STORE KARNE KE LIYE** -->
+        <provider 
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files" 
+            android:exported="false"
             android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths" />
+            <meta-data 
+                android:name="android.support.FILE_PROVIDER_PATHS" 
+                android:resource="@xml/paths" />
         </provider>
+        
     </application>
 </manifest>
