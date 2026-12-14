@@ -2,37 +2,25 @@ package com.zyndx.voicerecorder
 
 import android.Manifest
 import android.app.*
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.camera2.*
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.*
-import java.io.File
+import android.system.Os
+import androidx.documentfile.provider.DocumentFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class RecorderService : Service() {
-    enum class State { IDLE, RECORDING, PAUSED }
-
-    /**
-     * Notification ka roop yahan se control hota hai.
-     * ENABLED=false  -> purana normal "ZYNDX Voice Recorder" notification
-     * AS_EMPTY=true  -> bilkul khali notification (na title, na text, na button)
-     * AS_EMPTY=false -> kisi aur app jaisa notification (charging / wifi / sync)
-     */
-    private object Camo {
-        const val ENABLED = true          // camouflage on/off
-        const val AS_EMPTY = false        // true = poori khali notification
-        const val SHOW_ACTIONS = false    // Pause/Stop buttons (expand karne par dikhte hain)
-        const val LIVE_TEXT = false       // true = state ke saath text badle (par swipe kiya hua wapas aa jata hai)
-        const val DEFER_FOREGROUND = true // Android 12+: notification 10s late aata hai, chhoti recording mein kabhi dikhta hi nahi
-        const val CHANNEL = "rec_silent_v1" // naya id, taaki IMPORTANCE_MIN asar kare
-    }
-
-    private data class Disguise(val icon: Int, val title: String, val text: String)
+    enum class State { IDLE, STARTING, RECORDING, PAUSED }
 
     companion object {
         const val START = "start"
@@ -40,11 +28,13 @@ class RecorderService : Service() {
         const val RESUME = "resume"
         const val STOP = "stop"
         private const val SHOW = "show"
-        private const val SEGMENT_MS = 60_000L
-        private const val MIN_FREE = 20L * 1024 * 1024
+        private const val MIN_FREE = 200L * 1024 * 1024
+        private const val PART_BYTES = 3_750_000_000L
         var state = State.IDLE
             private set
         var message = ""
+            private set
+        var video = false
             private set
         private var doneMs = 0L
         private var since = 0L
@@ -52,17 +42,23 @@ class RecorderService : Service() {
     }
 
     private var recorder: MediaRecorder? = null
-    private var part: File? = null
-    private var segmentStart = 0L
+    private var output: DocumentFile? = null
+    private var usePhone = false
+    private var pfd: ParcelFileDescriptor? = null
+    private var camera: CameraDevice? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var camo: Disguise? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
         override fun run() {
             if (state != State.RECORDING) return
-            if (elapsed() - segmentStart >= SEGMENT_MS) rotate()
-            if (state == State.RECORDING) handler.postDelayed(this, 200)
+            val full = lowSpace()
+            val onCard = !usePhone && prefs().getString("folder", null) != null
+            when {
+                full && !onCard -> finish("Storage almost full. Recording saved.")
+                full || (pfd?.statSize ?: 0L) >= PART_BYTES -> nextFile()
+                else -> handler.postDelayed(this, 2000)
+            }
         }
     }
 
@@ -79,7 +75,7 @@ class RecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            START -> if (state == State.IDLE) begin()
+            START -> if (state == State.IDLE) { video = intent.getBooleanExtra("video", false); begin() }
             PAUSE -> if (state == State.RECORDING) guard("Could not pause") {
                 recorder?.pause()
                 doneMs = elapsed()
@@ -95,9 +91,7 @@ class RecorderService : Service() {
                 notifyState()
             }
             STOP -> finish("Recording saved")
-            SHOW -> notification(if (state == State.PAUSED) "Paused" else "Recording").let { n ->
-                if (state != State.IDLE) getSystemService(NotificationManager::class.java).notify(1, n)
-            }
+            SHOW -> if (state != State.IDLE) notifyState()
         }
         if (state == State.IDLE) stopSelf()
         return START_NOT_STICKY
@@ -110,153 +104,176 @@ class RecorderService : Service() {
     private fun begin() {
         message = ""
         doneMs = 0
-        segmentStart = 0
+        usePhone = false
         try {
-            createChannel()
-            camo = if (Camo.ENABLED && !Camo.AS_EMPTY) pickDisguise() else null
+            val channel = NotificationChannel("rec", "Recording", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
             val note = notification("Starting")
             if (Build.VERSION.SDK_INT >= 30) {
-                startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                if (video) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                startForeground(1, note, type)
             } else startForeground(1, note)
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("Microphone permission is missing")
             }
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zyndx:record").apply { acquire() }
-            openSegment()
-            since = SystemClock.elapsedRealtime()
-            state = State.RECORDING
-            handler.post(tick)
-            notifyState()
+            state = State.STARTING
+            open()
         } catch (e: Exception) {
             finish(explain(e))
         }
-    }
-
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT < 26) return
-        val nm = getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(Camo.CHANNEL) != null) return // pehle se hai, settings dobara mat banao
-        val channel = NotificationChannel(Camo.CHANNEL, "Background", NotificationManager.IMPORTANCE_MIN).apply {
-            description = null
-            setShowBadge(false)
-            enableVibration(false)
-            enableLights(false)
-            setSound(null, null)
-            lockscreenVisibility = Notification.VISIBILITY_SECRET
-        }
-        nm.createNotificationChannel(channel)
-    }
-
-    /** System ke status-bar icons me se naam se drawable dhoondo, warna app icon par gir jao. */
-    private fun sysIcon(vararg names: String): Int {
-        for (n in names) {
-            val id = resources.getIdentifier(n, "drawable", "android")
-            if (id != 0) return id
-        }
-        return R.drawable.ic_mic
-    }
-
-    /** Har session par ek plausible disguise chuno. */
-    private fun pickDisguise(): Disguise {
-        val options = listOf(
-            Disguise(
-                sysIcon("stat_sys_battery_charge", "stat_sys_battery", "ic_lock_idle_charging"),
-                "Charging", "82% – 1 hr 20 min until full"
-            ),
-            Disguise(
-                sysIcon("stat_sys_wifi_signal_4", "stat_sys_wifi_signal_3", "stat_notify_wifi_in_range"),
-                "Wi-Fi connected", "Home"
-            ),
-            Disguise(
-                sysIcon("stat_notify_sync", "stat_sys_download", "ic_popup_sync"),
-                "Syncing", "Contacts and calendar"
-            ),
-            Disguise(
-                sysIcon("stat_sys_download", "stat_sys_download_done"),
-                "Downloading", "Software update"
-            ),
-            Disguise(
-                sysIcon("stat_sys_upload", "stat_sys_upload_done"),
-                "Photo backup", "Uploading 24 items"
-            )
-        )
-        return options.random()
     }
 
     private fun explain(e: Exception) = when (e) {
         is SecurityException -> "Microphone access was blocked. Check the app permissions."
         is java.io.IOException -> "Storage error: ${e.message}"
-        else -> "Could not use the microphone. Close other recording apps and try again."
+        else -> "Could not use the camera or microphone. Close other apps and try again."
     }
 
-    private fun openSegment() {
-        val dir = recordingsDir()
-        if (!dir.exists() && !dir.mkdirs()) throw java.io.IOException("folder unavailable")
-        if (dir.usableSpace < MIN_FREE) throw java.io.IOException("less than 20 MB free")
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val file = File(dir, "ZYNDX_$stamp.m4a.part")
+    private fun running() {
+        since = SystemClock.elapsedRealtime()
+        state = State.RECORDING
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+        notifyState()
+    }
+
+    /** Records until the storage is nearly full. */
+    private fun lowSpace(): Boolean = try {
+        val p = pfd!!
+        val s = Os.fstatvfs(p.fileDescriptor)
+        s.f_bavail * s.f_frsize < MIN_FREE
+    } catch (e: Exception) { false }
+
+    private fun open() {
         @Suppress("DEPRECATION")
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
         recorder = r
-        part = file
-        r.setAudioSource(MediaRecorder.AudioSource.MIC)
-        r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        r.setAudioSource(if (video) MediaRecorder.AudioSource.CAMCORDER else MediaRecorder.AudioSource.MIC)
+        if (video) r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+        r.setOutputFormat(if (video) MediaRecorder.OutputFormat.MPEG_2_TS else MediaRecorder.OutputFormat.AAC_ADTS)
         r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
         r.setAudioSamplingRate(44100)
-        r.setAudioEncodingBitRate(96000)
-        r.setOutputFile(file.absolutePath)
+        val quality = prefs().getInt("quality", 2)
+        r.setAudioEncodingBitRate(if (video && quality == 0) 32000 else 96000)
+        var cameraId = ""
+        var rotation = 0
+        if (video) {
+            val manager = getSystemService(CameraManager::class.java)
+            val facing = if (prefs().getBoolean("front", false)) CameraCharacteristics.LENS_FACING_FRONT
+                else CameraCharacteristics.LENS_FACING_BACK
+            cameraId = manager.cameraIdList.firstOrNull {
+                manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == facing
+            } ?: manager.cameraIdList.first()
+            val info = manager.getCameraCharacteristics(cameraId)
+            val sizes = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+                .getOutputSizes(MediaRecorder::class.java)
+            val size = sizes.firstOrNull { it.width == intArrayOf(320, 640, 1280, 1920)[quality] && it.height == intArrayOf(240, 480, 720, 1080)[quality] }
+                ?: sizes.filter { it.width <= intArrayOf(320, 640, 1280, 1920)[quality] }.maxByOrNull { it.width * it.height } ?: sizes.minByOrNull { it.width * it.height }!!
+            r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            r.setVideoSize(size.width, size.height)
+            r.setVideoFrameRate(30)
+            r.setVideoEncodingBitRate(intArrayOf(250_000, 800_000, 2_000_000, 5_000_000)[quality])
+            rotation = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val name = "ZYNDX_$stamp" + if (video) "_r$rotation.ts" else ".aac"
+        val file = Storage.target(this, usePhone).createFile("application/octet-stream", name)
+            ?: throw java.io.IOException("Could not create the file")
+        output = file
+        val p = contentResolver.openFileDescriptor(file.uri, "rw") ?: throw java.io.IOException("Could not open the file")
+        pfd = p
+        if (lowSpace()) throw java.io.IOException("less than 200 MB free")
+        r.setOutputFile(p.fileDescriptor)
         r.setOnErrorListener { source, _, _ ->
             if (source === recorder) finish("Recorder error. Recording stopped.")
         }
         r.prepare()
         if (Build.VERSION.SDK_INT >= 29) r.registerAudioRecordingCallback(mainExecutor, micCallback)
-        r.start()
+        if (video) openCamera(cameraId, r) else { r.start(); running() }
     }
 
-    /** Stops the recorder and renames the .part file only if it was finalized. */
-    private fun closeSegment(): Boolean {
-        val r = recorder ?: return true
-        val file = part
+    @Suppress("DEPRECATION", "MissingPermission")
+    private fun openCamera(id: String, r: MediaRecorder) {
+        val surface = r.surface
+        getSystemService(CameraManager::class.java).openCamera(id, object : CameraDevice.StateCallback() {
+            override fun onOpened(device: CameraDevice) {
+                if (recorder !== r) return device.close()
+                camera = device
+                try {
+                    device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(session: CameraCaptureSession) {
+                            if (recorder !== r) return
+                            try {
+                                val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                                request.addTarget(surface)
+                                session.setRepeatingRequest(request.build(), null, handler)
+                                r.start()
+                                running()
+                            } catch (e: Exception) { finish(explain(e)) }
+                        }
+                        override fun onConfigureFailed(session: CameraCaptureSession) {
+                            if (recorder === r) finish("This camera could not start video.")
+                        }
+                    }, handler)
+                } catch (e: Exception) { finish(explain(e)) }
+            }
+            override fun onDisconnected(device: CameraDevice) {
+                device.close()
+                if (recorder === r) finish("Camera was taken by another app. Recording stopped.")
+            }
+            override fun onError(device: CameraDevice, error: Int) = onDisconnected(device)
+        }, handler)
+    }
+
+    private fun closeRecorder() {
+        val r = recorder
         recorder = null
-        part = null
-        val stopped = try { r.stop(); true } catch (e: RuntimeException) { false }
-        if (Build.VERSION.SDK_INT >= 29) {
-            try { r.unregisterAudioRecordingCallback(micCallback) } catch (e: Exception) { }
+        if (r != null) {
+            try { r.stop() } catch (e: RuntimeException) { }
+            if (Build.VERSION.SDK_INT >= 29) {
+                try { r.unregisterAudioRecordingCallback(micCallback) } catch (e: Exception) { }
+            }
+            r.release()
         }
-        r.release()
-        if (file == null) return false
-        if (stopped) return file.renameTo(File(file.parentFile, file.name.removeSuffix(".part")))
-        if (file.length() == 0L) file.delete()
-        return false
+        try { pfd?.close() } catch (e: Exception) { }
+        pfd = null
+        output?.let { if (it.length() == 0L) it.delete() }
+        output = null
     }
 
-    private fun rotate() {
-        if (!closeSegment()) return finish("Storage error: a segment could not be saved.")
-        try {
-            segmentStart = elapsed()
-            openSegment()
-        } catch (e: Exception) {
-            finish(explain(e))
-        }
+    /** Closes the current file and carries on in a new one in phone storage. */
+    private fun nextFile() {
+        doneMs = elapsed()
+        state = State.STARTING
+        closeRecorder()
+        camera?.close()
+        camera = null
+        usePhone = true
+        message = "Continuing in phone storage"
+        try { open() } catch (e: Exception) { finish(explain(e)) }
     }
 
     private fun finish(result: String) {
         handler.removeCallbacks(tick)
-        val wasActive = state != State.IDLE
         doneMs = elapsed()
         state = State.IDLE
-        val saved = closeSegment()
-        message = if (wasActive && !saved) "The last segment could not be saved." else result
+        closeRecorder()
+        message = result
+        camera?.close()
+        camera = null
+        Storage.convertAll(this)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)
-        camo = null
         stopSelf()
     }
 
     override fun onDestroy() {
         if (state != State.IDLE) finish("Recording stopped by the system")
+        unregisterReceiver(shutdown)
         super.onDestroy()
     }
 
@@ -267,60 +284,23 @@ class RecorderService : Service() {
     private fun notification(status: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
-
-        val icon: Int
-        val title: CharSequence
-        val text: CharSequence
-        if (!Camo.ENABLED) {
-            icon = R.drawable.ic_mic
-            title = "ZYNDX Voice Recorder"
-            text = status
-        } else if (Camo.AS_EMPTY) {
-            icon = sysIcon("stat_notify_sync", "stat_sys_download", "sym_def_app_icon")
-            title = ""
-            text = ""
-        } else {
-            val d = camo
-            icon = d?.icon ?: R.drawable.ic_mic
-            title = d?.title ?: ""
-            text = d?.text ?: ""
-        }
-
-        val b = Notification.Builder(this, Camo.CHANNEL)
-            .setSmallIcon(icon)
-            .setContentTitle(title)
-            .setContentText(text)
+        val toggle = if (state == State.PAUSED) RESUME else PAUSE
+        val b = Notification.Builder(this, "rec")
+            .setSmallIcon(R.drawable.ic_z)
+            .setContentTitle("Snap")
+            .setContentText(status)
             .setContentIntent(open)
+            .setDeleteIntent(action(SHOW))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setVisibility(Notification.VISIBILITY_SECRET)
-            .setPriority(Notification.PRIORITY_MIN)
-
-        // camo mode me deleteIntent na lagao: isse swipe karne ke baad notification wapas nahi aata
-        if (!Camo.ENABLED || Camo.LIVE_TEXT) b.setDeleteIntent(action(SHOW))
-
-        if (!Camo.ENABLED || Camo.SHOW_ACTIONS) {
-            val toggle = if (state == State.PAUSED) RESUME else PAUSE
-            b.addAction(Notification.Action.Builder(null, toggle.replaceFirstChar { it.uppercase() }, action(toggle)).build())
-            b.addAction(Notification.Action.Builder(null, "Stop", action(STOP)).build())
-        }
-
-        if (Build.VERSION.SDK_INT >= 31) {
-            b.setForegroundServiceBehavior(
-                if (!Camo.ENABLED) Notification.FOREGROUND_SERVICE_IMMEDIATE
-                else if (Camo.DEFER_FOREGROUND) Notification.FOREGROUND_SERVICE_DEFERRED
-                else Notification.FOREGROUND_SERVICE_IMMEDIATE
-            )
-        }
+            .addAction(Notification.Action.Builder(null, toggle.replaceFirstChar { it.uppercase() }, action(toggle)).build())
+            .addAction(Notification.Action.Builder(null, "Stop", action(STOP)).build())
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return b.build()
     }
 
     private fun notifyState() {
-        // camo + static text: re-post na karo, taaki user swipe karke hata de to wapas na aaye
-        if (Camo.ENABLED && !Camo.LIVE_TEXT && state != State.IDLE) return
         getSystemService(NotificationManager::class.java)
-            .notify(1, notification(if (state == State.PAUSED) "Paused" else "Recording"))
+            .notify(1, notification((if (video) "Video: " else "Voice: ") + if (state == State.PAUSED) "Paused" else "Recording"))
     }
 }
