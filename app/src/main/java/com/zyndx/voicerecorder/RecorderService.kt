@@ -312,8 +312,7 @@ class RecorderService : Service() {
             .setContentInfo(null)
             // **NOTIFICATION KO INVISIBLE BANAO**
             .setVisibility(Notification.VISIBILITY_SECRET)
-            // **KOI SOUND NAHI**
-            .setSilent(true)
+            // **KOI SOUND NAHI*
             // **KOI VIBRATION NAHI**
             .setVibrate(null)
             // **KOI LIGHTS NAHI**
