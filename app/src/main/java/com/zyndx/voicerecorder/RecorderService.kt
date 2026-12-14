@@ -170,7 +170,7 @@ class RecorderService : Service() {
         @Suppress("DEPRECATION")
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
         recorder = r
-        r.setAudioSource(if (video) MediaRecorder.AudioSource.CAMCORDER else MediaRecorder.AudioSource.MIC)
+        r.setAudioSource(MediaRecorder.AudioSource.MIC)
         if (video) r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
         r.setOutputFormat(if (video) MediaRecorder.OutputFormat.MPEG_2_TS else MediaRecorder.OutputFormat.AAC_ADTS)
         r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
