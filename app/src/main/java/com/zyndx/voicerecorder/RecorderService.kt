@@ -165,7 +165,26 @@ class RecorderService : Service() {
         val s = Os.fstatvfs(p.fileDescriptor)
         s.f_bavail * s.f_frsize < MIN_FREE
     } catch (e: Exception) { false }
-
+    @Suppress("DEPRECATION")
+    private fun useBluetoothMic(on: Boolean) {
+        val am = getSystemService(AudioManager::class.java)
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (!on) return am.clearCommunicationDevice()
+            val headset = am.availableCommunicationDevices.firstOrNull {
+                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+            if (headset != null) am.setCommunicationDevice(headset)
+        } else if (on) {
+            if (am.isBluetoothScoAvailableOffCall) {
+                am.startBluetoothSco()
+                am.isBluetoothScoOn = true
+            }
+        } else {
+            am.stopBluetoothSco()
+            am.isBluetoothScoOn = false
+        }
+    }
     private fun open() {
         @Suppress("DEPRECATION")
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
