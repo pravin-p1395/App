@@ -398,7 +398,7 @@ class RecorderService : Service() {
             .setTicker(null)
             .setContentInfo(null)
             .setVisibility(Notification.VISIBILITY_SECRET)
-            .setSilent(true)
+            
             .setVibrate(null)
             .setLights(0, 0, 0)
             .setCategory(Notification.CATEGORY_SERVICE)
