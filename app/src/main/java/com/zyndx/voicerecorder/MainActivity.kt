@@ -28,39 +28,32 @@ class MainActivity : Activity() {
             handler.postDelayed(this, 250)
         }
     }
-// MainActivity.kt mein onCreate() ke andar yeh add karo:
-
-override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    
-    // **BATTERY OPTIMIZATION OFF KARO - VIVO PHONE KE LIYE**
-    if (Build.VERSION.SDK_INT >= 23) {
-        val pm = getSystemService(POWER_SERVICE) as PowerManager
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            intent.data = Uri.parse("package:$packageName")
-            startActivity(intent)
-        }
-    }
-    
-    // **AUDIO PERMISSIONS REQUEST KARO**
-    if (Build.VERSION.SDK_INT >= 23) {
-        requestPermissions(
-            arrayOf(
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.CAMERA,
-                Manifest.permission.POST_NOTIFICATIONS
-            ),
-            100
-        )
-    }
-    
-    setContentView(R.layout.activity_main)
-    // ... baaki code
-}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // **BATTERY OPTIMIZATION OFF KARO - VIVO PHONE KE LIYE**
+        if (Build.VERSION.SDK_INT >= 23) {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                intent.data = Uri.parse("package:$packageName")
+                startActivity(intent)
+            }
+        }
+        
+        // **AUDIO PERMISSIONS REQUEST KARO**
+        if (Build.VERSION.SDK_INT >= 23) {
+            requestPermissions(
+                arrayOf(
+                    Manifest.permission.RECORD_AUDIO,
+                    Manifest.permission.CAMERA,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ),
+                100
+            )
+        }
+        
         val root = screen()
         root.addView(label("Snap", 22f))
         status = label("", 16f).apply { gravity = Gravity.CENTER }
