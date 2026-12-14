@@ -50,16 +50,6 @@ class RecorderService : Service() {
     private val handler = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
-            private val shutdown = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (state != State.IDLE) finish("Saved before shutdown")
-        }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        registerReceiver(shutdown, IntentFilter(Intent.ACTION_SHUTDOWN))
-    }
         override fun run() {
             if (state != State.RECORDING) return
             val full = lowSpace()
