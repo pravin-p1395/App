@@ -42,6 +42,15 @@ class RecorderService : Service() {
     }
 
     private var recorder: MediaRecorder? = null
+        private val shutdown = object : BroadcastReceiver() {
+        ...
+    }
+
+    override fun onCreate() {
+        ...
+    }
+
+    private var recorder: MediaRecorder? = null
     private var output: DocumentFile? = null
     private var usePhone = false
     private var pfd: ParcelFileDescriptor? = null
