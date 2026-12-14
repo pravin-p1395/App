@@ -1,0 +1,4 @@
+<paths>
+    <external-files-path name="external" path="Music/" />
+    <files-path name="internal" path="." />
+</paths>
